@@ -84,8 +84,10 @@ static const uint8_t cwSymbolTable[]  = {0b11010101, 0b11110011, 0b11001100, 0b1
 // ":(Start"),   ':(End "), >: My callsign, <:QSO Callsign (Second Callsign), #:AR, ~:BT, [:AS, ]:SK
 
 uint16_t GetCWADC(void);
-#define CW_RAMP_MS           5   // length of a keying edge
-#define CW_GAP_MS            7   // an edge, and the time it takes to switch the PA off and on: less in each gap
+// The edges take time: this much less in the key down and in the gap after it
+// makes them as long as they should be (measured on the air, 2 m, low power)
+#define CW_DOWN_MS           2
+#define CW_GAP_MS            15
 
 // how a text from the serial port ended (or that it was taken)
 #define CW_SERIAL_TAKEN      0

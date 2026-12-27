@@ -267,7 +267,7 @@ void sendCWChar(char cwKeyChar)
     if (cwStop)
       return;
     CWKeyDown();
-    delay_background((sendBuff[i] == 0 ? CW_SPEED : CW_SPEED * 3) - CW_RAMP_MS, 4);
+    delay_background((sendBuff[i] == 0 ? CW_SPEED : CW_SPEED * 3) - CW_DOWN_MS, 4);
     CWKeyUp();
     if (i != charLength -1)
       delay_background(CW_SPEED - CW_GAP_MS, 4);
@@ -437,25 +437,23 @@ uint8_t GetCWKeyStatus()
 }
 #endif
 
-// Key shaping: the PA bias follows a raised cosine, so that the edges of a dit
-// do not click. Each edge takes CW_RAMP_MS in every mode; an element is timed
-// from the middle of one edge to the middle of the next.
+// Key shaping, so that the edges of a dit do not click. The PA gives half its
+// amplitude at a tenth of its bias or so: the fall spends most of its time down
+// there, and waits for the bias to die away before the PA is switched off. The
+// PA is slow to start, which rounds off the rise.
 // The straight key loop calls these over and over: act only on a change.
-#define CW_RAMP_STEPS   16
-#define CW_RAMP_STEP_US (CW_RAMP_MS * 1000 / CW_RAMP_STEPS)
-#define CW_RAMP_WRITE_US 255    // a register write, as measured on the air
+#define CW_RAMP_WAIT_US 57     // with a register write, 255 us as measured, 0.31 ms a step
 
-static const uint8_t cwRamp[CW_RAMP_STEPS] = {2, 9, 19, 34, 52, 73, 96, 120, 143, 166, 188, 208, 225, 239, 249, 255};
+static const uint8_t cwRise[16] = {2, 9, 19, 34, 52, 73, 96, 120, 143, 166, 188, 208, 225, 239, 249, 255};
+static const uint8_t cwFall[20] = {255, 253, 246, 234, 219, 201, 180, 158, 135, 112, 90, 70, 52, 36, 24, 14, 8, 3, 3, 3};
 static uint8_t cwKeyIsDown = 0;
 
-static void CWRamp(uint8_t isUp)
+static void CWRamp(const uint8_t *step, uint8_t count)
 {
-  for (uint8_t i = 0; i < CW_RAMP_STEPS; i++)
+  while (count--)
   {
-    const bool isRF = CW_Mode == CWMODE_CW;
-    if (isRF)
-      BK4819_SetupPowerAmplifier((gCurrentVfo->TXP_CalculatedSetting * cwRamp[isUp ? i : CW_RAMP_STEPS - 1 - i]) / 255, gCurrentVfo->pTX->Frequency);
-    SYSTICK_DelayUs(isRF ? CW_RAMP_STEP_US - CW_RAMP_WRITE_US : CW_RAMP_STEP_US);
+    BK4819_SetupPowerAmplifier((gCurrentVfo->TXP_CalculatedSetting * *step++) / 255, gCurrentVfo->pTX->Frequency);
+    SYSTICK_DelayUs(CW_RAMP_WAIT_US);
   }
 }
 
@@ -472,7 +470,10 @@ void CWKeyDown(void)
     BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, true);
   }
   BK4819_ExitTxMute();
-  CWRamp(1);
+  if (CW_Mode == CWMODE_CW)
+    CWRamp(cwRise, sizeof(cwRise));
+  else
+    SYSTEM_DelayMs(CW_DOWN_MS);
 }
 
 void CWKeyUp(void)
@@ -481,15 +482,18 @@ void CWKeyUp(void)
     return;
   cwKeyIsDown = 0;
 
-  if (CW_Mode != CWMODE_CW)   // a tone: nothing to ramp, so end it here
-    BK4819_EnterTxMute();
-  CWRamp(0);
-  if (CW_Mode == CWMODE_CW)
+  if (CW_Mode != CWMODE_CW)   // a tone: nothing to ramp
   {
-    BK4819_SetupPowerAmplifier(0, 0);
-    BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, false);
-    BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
+    BK4819_EnterTxMute();
+    SYSTEM_DelayMs(CW_GAP_MS);
+    return;
   }
+  CWRamp(cwFall, sizeof(cwFall));
+  BK4819_SetupPowerAmplifier(0, gCurrentVfo->pTX->Frequency);
+  SYSTEM_DelayMs(2);
+  BK4819_SetupPowerAmplifier(0, 0);
+  BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, false);
+  BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
   BK4819_EnterTxMute();
 }
 
@@ -1202,7 +1206,7 @@ void CWTXStart(uint8_t isDecoding, uint8_t justStart)
       if (keyStatus == CW_KEY_DAH || keyStatus == CW_KEY_BOTH)
       {
         CWKeyDown();
-        SYSTEM_DelayMs(CW_SPEED * 3 - CW_RAMP_MS);
+        SYSTEM_DelayMs(CW_SPEED * 3 - CW_DOWN_MS);
         CWKeyUp();
 
         lastPressKeyTime = millis10();
@@ -1217,7 +1221,7 @@ void CWTXStart(uint8_t isDecoding, uint8_t justStart)
       if (keyStatus == CW_KEY_DIT || keyStatus == CW_KEY_BOTH)
       {
         CWKeyDown();
-        SYSTEM_DelayMs(CW_SPEED - CW_RAMP_MS);
+        SYSTEM_DelayMs(CW_SPEED - CW_DOWN_MS);
         CWKeyUp();
         lastPressKeyTime = millis10();
         
