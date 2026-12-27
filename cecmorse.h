@@ -84,6 +84,15 @@ static const uint8_t cwSymbolTable[]  = {0b11010101, 0b11110011, 0b11001100, 0b1
 // ":(Start"),   ':(End "), >: My callsign, <:QSO Callsign (Second Callsign), #:AR, ~:BT, [:AS, ]:SK
 
 uint16_t GetCWADC(void);
+#define CW_RAMP_MS           5   // length of a keying edge
+
+// how a text from the serial port ended (or that it was taken)
+#define CW_SERIAL_TAKEN      0
+#define CW_SERIAL_DONE       1
+#define CW_SERIAL_STOPPED    2
+#define CW_SERIAL_REFUSED    3   // not in a CW mode, bad length or speed, or the radio will not transmit
+
+uint8_t CWSendSerialText(const char *text, uint8_t wpm);
 void CWKeyDown(void);
 void CWKeyUp(void);
 

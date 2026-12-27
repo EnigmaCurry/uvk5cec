@@ -1179,6 +1179,7 @@ void APP_TimeSlice10ms(void)
 		__disable_irq();
 		UART_HandleCommand();
 		__enable_irq();
+		UART_SendCWText();
 	}
 #endif
 

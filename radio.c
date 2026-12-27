@@ -879,7 +879,8 @@ void RADIO_SetTxParameters(void)
 
 	SYSTEM_DelayMs(5);
 
-	BK4819_SetupPowerAmplifier(gCurrentVfo->TXP_CalculatedSetting, gCurrentVfo->pTX->Frequency);
+	// in CW the key turns the power on (CWKeyDown)
+	BK4819_SetupPowerAmplifier(CW_Mode == CWMODE_CW ? 0 : gCurrentVfo->TXP_CalculatedSetting, gCurrentVfo->pTX->Frequency);
 
 	SYSTEM_DelayMs(10);
 

@@ -23,6 +23,8 @@
 	#include "app/fm.h"
 #endif
 #include "app/uart.h"
+#include "ceccommon.h"
+#include "cecmorse.h"
 #include "board.h"
 #include "bsp/dp32g030/dma.h"
 #include "bsp/dp32g030/gpio.h"
@@ -608,6 +610,57 @@ bool UART_IsCommandAvailable(void)
 	return (CRC_Calculate(UART_Command.Buffer, Size) != CRC) ? false : true;
 }
 
+// ---- CW text over the serial port ----
+// 0x0610: Data[0] speed in WPM (5-50, 0: as set in the menu), then 1-64 characters
+// 0x0611: stop
+// Answer to 0x0610, 0x0612: Data[0] CW_SERIAL_...: TAKEN, and another when it has ended.
+// No 0x0514 first: it blocks transmitting for 6 seconds.
+#define CW_TEXT_MAX 64
+
+static char    CWText[CW_TEXT_MAX + 1];
+static uint8_t CWTextWPM;
+
+static void SendCWStatus(uint8_t Status)
+{
+	struct { Header_t Header; uint8_t Data[4]; } Reply = {{0x0612, 4}, {Status}};
+	SendReply(&Reply, sizeof(Reply));
+}
+
+static void CMD_0610(void)
+{
+	const uint8_t  WPM = UART_Command.Data[0];
+	const uint16_t Len = UART_Command.Header.Size - 1;
+
+	if (CW_Mode == CWMODE_NONE || gCurrentFunction == FUNCTION_TRANSMIT ||
+		Len - 1u >= CW_TEXT_MAX || (WPM && (WPM < 5 || WPM > 50)))
+	{
+		SendCWStatus(CW_SERIAL_REFUSED);
+		return;
+	}
+
+	memcpy(CWText, UART_Command.Data + 1, Len);
+	CWText[Len] = 0;
+	CWTextWPM = WPM;
+	SendCWStatus(CW_SERIAL_TAKEN);
+}
+
+// with interrupts on: the timing needs them
+void UART_SendCWText(void)
+{
+	if (CWText[0])
+	{
+		SendCWStatus(CWSendSerialText(CWText, CWTextWPM));
+		CWText[0] = 0;
+	}
+}
+
+// the stop command, or PTT
+bool UART_IsCWStop(void)
+{
+	return !GPIO_CheckBit(&GPIOC->DATA, GPIOC_PIN_PTT) ||
+		(UART_IsCommandAvailable() && UART_Command.Header.ID == 0x0611);
+}
+
 void UART_HandleCommand(void)
 {
 	switch (UART_Command.Header.ID)
@@ -646,6 +699,10 @@ void UART_HandleCommand(void)
 			CMD_052F(UART_Command.Buffer);
 			break;
 	
+		case 0x0610:
+			CMD_0610();
+			break;
+
 		case 0x05DD: // reset
 			#if defined(ENABLE_OVERLAY)
 				overlay_FLASH_RebootToBootloader();

@@ -14,6 +14,8 @@
 #include "functions.h"
 #include "audio.h"
 #include "ceccommon.h"
+#include "app/uart.h"
+#include "driver/systick.h"
 
 
 uint8_t CW_Mode       = 0;      //0 : None, 1 : CWN, 2:CW-FM (MCW OR F2A), 3:CW (A1A), 4:MCW A2A
@@ -136,6 +138,9 @@ char DecodeMorseData(uint8_t *srcBuff, int dataLength, int * _decodeType)
 }
 
 
+static uint8_t cwStop = 0;       // end the text being sent
+static uint8_t cwStopCheck = 0;  // text from the serial port: watch for a stop
+
 //Send 1 char
 void sendCWChar(char cwKeyChar)
 {
@@ -252,14 +257,13 @@ void sendCWChar(char cwKeyChar)
 
   for (i = 0; i < charLength; i++)
   {
+    if (cwStopCheck && (cwStop |= UART_IsCWStop()))
+      return;
     CWKeyDown();
-    if (sendBuff[i] == 0)
-      delay_background(CW_SPEED, 4);
-    else
-      delay_background(CW_SPEED * 3, 4);
+    delay_background((sendBuff[i] == 0 ? CW_SPEED : CW_SPEED * 3) - CW_RAMP_MS, 4);
     CWKeyUp();
     if (i != charLength -1)
-      delay_background(CW_SPEED, 4);
+      delay_background(CW_SPEED - CW_RAMP_MS, 4);
   }
 }
 
@@ -426,28 +430,98 @@ uint8_t GetCWKeyStatus()
 }
 #endif
 
+// Key shaping: the PA bias follows a raised cosine, so that the edges of a dit
+// do not click. Each edge takes CW_RAMP_MS in every mode; an element is timed
+// from the middle of one edge to the middle of the next.
+// The straight key loop calls these over and over: act only on a change.
+#define CW_RAMP_STEPS   16
+#define CW_RAMP_STEP_US ((CW_RAMP_MS * 1000 / CW_RAMP_STEPS) - 60)  // less the register write
+
+static const uint8_t cwRamp[CW_RAMP_STEPS] = {2, 9, 19, 34, 52, 73, 96, 120, 143, 166, 188, 208, 225, 239, 249, 255};
+static uint8_t cwKeyIsDown = 0;
+
+static void CWRamp(uint8_t isUp)
+{
+  for (uint8_t i = 0; i < CW_RAMP_STEPS; i++)
+  {
+    if (CW_Mode == CWMODE_CW)
+      BK4819_SetupPowerAmplifier((gCurrentVfo->TXP_CalculatedSetting * cwRamp[isUp ? i : CW_RAMP_STEPS - 1 - i]) / 255, gCurrentVfo->pTX->Frequency);
+    SYSTICK_DelayUs(CW_RAMP_STEP_US);
+  }
+}
+
 void CWKeyDown(void)
 {
+  if (cwKeyIsDown)
+    return;
+  cwKeyIsDown = 1;
+
   if (CW_Mode == CWMODE_CW)
   {
-			BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, true);
-			BK4819_SetupPowerAmplifier(gCurrentVfo->TXP_CalculatedSetting, gCurrentVfo->pTX->Frequency);
-			BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, true);
+    BK4819_SetupPowerAmplifier(0, 0);
+    BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, true);
+    BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, true);
   }
-  BK4819_ExitTxMute();  
+  BK4819_ExitTxMute();
+  CWRamp(1);
 }
 
 void CWKeyUp(void)
 {
+  if (!cwKeyIsDown)
+    return;
+  cwKeyIsDown = 0;
+
+  if (CW_Mode != CWMODE_CW)   // a tone: nothing to ramp, so end it here
+    BK4819_EnterTxMute();
+  CWRamp(0);
   if (CW_Mode == CWMODE_CW)
   {
-			BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
-			BK4819_SetupPowerAmplifier(0, 0);
-			BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, false);
+    BK4819_SetupPowerAmplifier(0, 0);
+    BK4819_ToggleGpioOut(BK4819_GPIO1_PIN29_PA_ENABLE, false);
+    BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
   }
-	BK4819_EnterTxMute();
-  //isSendSignal = 0;
+  BK4819_EnterTxMute();
 }
+
+#ifdef ENABLE_UART
+// Send text that came over the serial port (app/uart.c), with the radio's own timing.
+// It stops at the end of an element: on PTT, on the stop command, or at the time limit.
+#define CW_SERIAL_MAX_10MS 6000   // 60 seconds
+
+uint8_t CWSendSerialText(const char *text, uint8_t wpm)
+{
+  const uint32_t start = millis10();
+  const bool isTX = CW_Mode != CWMODE_CWN;    // CWN sounds in the speaker only
+
+  CWTXStart(0, 1);
+  if (isTX && gCurrentFunction != FUNCTION_TRANSMIT)
+    return CW_SERIAL_REFUSED;
+
+  if (wpm)
+    CW_SPEED = 1200 / wpm;
+
+  cwStop = 0;
+  cwStopCheck = 1;
+  for (; *text && !cwStop; text++)
+  {
+    if (millis10() - start > CW_SERIAL_MAX_10MS)
+      cwStop = 1;
+    else if (*text == ' ')
+      delay_background(CW_SPEED * 4, 4);      // with the 3 after the letter: 7
+    else
+    {
+      sendCWChar(*text);
+      delay_background(CW_SPEED * 3 - CW_RAMP_MS, 4);
+    }
+  }
+  cwStopCheck = 0;
+
+  CWKeyUp();
+  RestoreReceiveMode();
+  return cwStop ? CW_SERIAL_STOPPED : CW_SERIAL_DONE;
+}
+#endif
 
 void InitRX1Mode(void)
 {
@@ -1069,7 +1143,7 @@ void CWTXStart(uint8_t isDecoding, uint8_t justStart)
             if (millis() > ktimer) 
             { // are we at end of key down ?
               CWKeyUp();
-              ktimer = millis() + CW_SPEED; // inter-element time
+              ktimer = millis() + CW_SPEED - CW_RAMP_MS; // inter-element time
               keyerState = INTER_ELEMENT; // next state
             }
             //else if (keyerControl & IAMBICB) 
@@ -1117,7 +1191,7 @@ void CWTXStart(uint8_t isDecoding, uint8_t justStart)
       if (keyStatus == CW_KEY_DAH || keyStatus == CW_KEY_BOTH)
       {
         CWKeyDown();
-        SYSTEM_DelayMs(CW_SPEED * 3);
+        SYSTEM_DelayMs(CW_SPEED * 3 - CW_RAMP_MS);
         CWKeyUp();
 
         lastPressKeyTime = millis10();
@@ -1125,21 +1199,21 @@ void CWTXStart(uint8_t isDecoding, uint8_t justStart)
         if (isDecoding == 1)      
           arPressKey[pressKeyIndex++] = 1;
 
-        SYSTEM_DelayMs(CW_SPEED);
+        SYSTEM_DelayMs(CW_SPEED - CW_RAMP_MS);
       }
 
       keyStatus = GetCWKeyStatus();
       if (keyStatus == CW_KEY_DIT || keyStatus == CW_KEY_BOTH)
       {
         CWKeyDown();
-        SYSTEM_DelayMs(CW_SPEED);
+        SYSTEM_DelayMs(CW_SPEED - CW_RAMP_MS);
         CWKeyUp();
         lastPressKeyTime = millis10();
         
         if (isDecoding == 1)      
           arPressKey[pressKeyIndex++] = 0;
 
-        SYSTEM_DelayMs(CW_SPEED);
+        SYSTEM_DelayMs(CW_SPEED - CW_RAMP_MS);
       }
 
 #endif      

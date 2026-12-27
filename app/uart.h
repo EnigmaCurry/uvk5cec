@@ -21,6 +21,8 @@
 
 bool UART_IsCommandAvailable(void);
 void UART_HandleCommand(void);
+void UART_SendCWText(void);
+bool UART_IsCWStop(void);
 uint8_t CECHWUartClearBuffer(void);
 #endif
 
