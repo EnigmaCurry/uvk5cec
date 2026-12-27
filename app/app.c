@@ -1044,6 +1044,13 @@ static void CheckKeys(void)
 			gPttDebounceCounter = 0;
 			gPttIsPressed       = true;
 
+			// dual watch may be listening to the other VFO, in another mode
+			if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF && !gRxVfoIsActive)
+			{
+				RADIO_SelectVfos();
+				RADIO_SetupRegisters(true);
+			}
+
 			//BY KD8CEC FOR CW HOLD TX MODE			
 			//ProcessKey(KEY_PTT, true, false);
 			if (((gRxVfo->Modulation) == MODULATION_CWN  || 

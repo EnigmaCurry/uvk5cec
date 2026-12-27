@@ -632,7 +632,9 @@ static void CMD_0610(void)
 	const uint8_t  WPM = UART_Command.Data[0];
 	const uint16_t Len = UART_Command.Header.Size - 1;
 
-	if (CW_Mode == CWMODE_NONE || gCurrentFunction == FUNCTION_TRANSMIT ||
+	// the mode of the selected VFO: in dual watch CW_Mode is that of the VFO being heard
+	if (gTxVfo->Modulation < MODULATION_CW || gTxVfo->Modulation > MODULATION_CWN ||
+		gCurrentFunction == FUNCTION_TRANSMIT ||
 		Len - 1u >= CW_TEXT_MAX || (WPM && (WPM < 5 || WPM > 50)))
 	{
 		SendCWStatus(CW_SERIAL_REFUSED);
@@ -650,7 +652,9 @@ void UART_SendCWText(void)
 {
 	if (CWText[0])
 	{
-		SendCWStatus(CWSendSerialText(CWText, CWTextWPM));
+		RADIO_SelectVfos();         // dual watch may be on the other VFO
+		RADIO_SetupRegisters(true);
+		SendCWStatus(CW_Mode == CWMODE_NONE ? CW_SERIAL_REFUSED : CWSendSerialText(CWText, CWTextWPM));
 		CWText[0] = 0;
 	}
 }
