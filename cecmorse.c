@@ -57,8 +57,18 @@ uint16_t CW_DECODE_INTERVAL;	//10mili second
 uint16_t SPACE_INTERVAL;	//10mili second
 
 
+static uint8_t cwStop = 0;       // end the text being sent
+static uint8_t cwStopCheck = 0;  // text from the serial port: watch for a stop
+
 void delay_background(int delayTime, int fromType)
 {
+  while (cwStopCheck && delayTime > 10)
+  {
+    delay(10);
+    delayTime -= 10;
+    if (cwStop |= UART_IsCWStop())
+      return;
+  }
   delay(delayTime);
 }
 
@@ -137,9 +147,6 @@ char DecodeMorseData(uint8_t *srcBuff, int dataLength, int * _decodeType)
   return 0;
 }
 
-
-static uint8_t cwStop = 0;       // end the text being sent
-static uint8_t cwStopCheck = 0;  // text from the serial port: watch for a stop
 
 //Send 1 char
 void sendCWChar(char cwKeyChar)
@@ -257,13 +264,13 @@ void sendCWChar(char cwKeyChar)
 
   for (i = 0; i < charLength; i++)
   {
-    if (cwStopCheck && (cwStop |= UART_IsCWStop()))
+    if (cwStop)
       return;
     CWKeyDown();
     delay_background((sendBuff[i] == 0 ? CW_SPEED : CW_SPEED * 3) - CW_RAMP_MS, 4);
     CWKeyUp();
     if (i != charLength -1)
-      delay_background(CW_SPEED - CW_RAMP_MS, 4);
+      delay_background(CW_SPEED - CW_GAP_MS, 4);
   }
 }
 
@@ -435,7 +442,8 @@ uint8_t GetCWKeyStatus()
 // from the middle of one edge to the middle of the next.
 // The straight key loop calls these over and over: act only on a change.
 #define CW_RAMP_STEPS   16
-#define CW_RAMP_STEP_US ((CW_RAMP_MS * 1000 / CW_RAMP_STEPS) - 60)  // less the register write
+#define CW_RAMP_STEP_US (CW_RAMP_MS * 1000 / CW_RAMP_STEPS)
+#define CW_RAMP_WRITE_US 255    // a register write, as measured on the air
 
 static const uint8_t cwRamp[CW_RAMP_STEPS] = {2, 9, 19, 34, 52, 73, 96, 120, 143, 166, 188, 208, 225, 239, 249, 255};
 static uint8_t cwKeyIsDown = 0;
@@ -444,9 +452,10 @@ static void CWRamp(uint8_t isUp)
 {
   for (uint8_t i = 0; i < CW_RAMP_STEPS; i++)
   {
-    if (CW_Mode == CWMODE_CW)
+    const bool isRF = CW_Mode == CWMODE_CW;
+    if (isRF)
       BK4819_SetupPowerAmplifier((gCurrentVfo->TXP_CalculatedSetting * cwRamp[isUp ? i : CW_RAMP_STEPS - 1 - i]) / 255, gCurrentVfo->pTX->Frequency);
-    SYSTICK_DelayUs(CW_RAMP_STEP_US);
+    SYSTICK_DelayUs(isRF ? CW_RAMP_STEP_US - CW_RAMP_WRITE_US : CW_RAMP_STEP_US);
   }
 }
 
@@ -486,7 +495,7 @@ void CWKeyUp(void)
 
 #ifdef ENABLE_UART
 // Send text that came over the serial port (app/uart.c), with the radio's own timing.
-// It stops at the end of an element: on PTT, on the stop command, or at the time limit.
+// It stops on any key, on PTT, on the stop command, or at the time limit.
 #define CW_SERIAL_MAX_10MS 6000   // 60 seconds
 
 uint8_t CWSendSerialText(const char *text, uint8_t wpm)
@@ -512,13 +521,15 @@ uint8_t CWSendSerialText(const char *text, uint8_t wpm)
     else
     {
       sendCWChar(*text);
-      delay_background(CW_SPEED * 3 - CW_RAMP_MS, 4);
+      delay_background(CW_SPEED * 3 - CW_GAP_MS, 4);
     }
   }
   cwStopCheck = 0;
 
   CWKeyUp();
   RestoreReceiveMode();
+  while (KEYBOARD_Poll() != KEY_INVALID)      // the key that stopped it does nothing else
+    SYSTEM_DelayMs(10);
   return cwStop ? CW_SERIAL_STOPPED : CW_SERIAL_DONE;
 }
 #endif
@@ -1143,7 +1154,7 @@ void CWTXStart(uint8_t isDecoding, uint8_t justStart)
             if (millis() > ktimer) 
             { // are we at end of key down ?
               CWKeyUp();
-              ktimer = millis() + CW_SPEED - CW_RAMP_MS; // inter-element time
+              ktimer = millis() + CW_SPEED - CW_GAP_MS; // inter-element time
               keyerState = INTER_ELEMENT; // next state
             }
             //else if (keyerControl & IAMBICB) 
@@ -1199,7 +1210,7 @@ void CWTXStart(uint8_t isDecoding, uint8_t justStart)
         if (isDecoding == 1)      
           arPressKey[pressKeyIndex++] = 1;
 
-        SYSTEM_DelayMs(CW_SPEED - CW_RAMP_MS);
+        SYSTEM_DelayMs(CW_SPEED - CW_GAP_MS);
       }
 
       keyStatus = GetCWKeyStatus();
@@ -1213,7 +1224,7 @@ void CWTXStart(uint8_t isDecoding, uint8_t justStart)
         if (isDecoding == 1)      
           arPressKey[pressKeyIndex++] = 0;
 
-        SYSTEM_DelayMs(CW_SPEED - CW_RAMP_MS);
+        SYSTEM_DelayMs(CW_SPEED - CW_GAP_MS);
       }
 
 #endif      

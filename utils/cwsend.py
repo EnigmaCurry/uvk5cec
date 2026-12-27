@@ -2,7 +2,7 @@
 """Have a UV-K5 with the serial CW patch send text: cwsend.py PORT [--wpm N] TEXT
 
 The radio keys the text itself, in the mode it is in. CW and CWF TRANSMIT; CWN
-sounds in the radio's speaker only. Ctrl-C (or PTT on the radio) stops it.
+sounds in the radio's speaker only. Ctrl-C, or any key on the radio, stops it (a cable can hold PTT up).
 Use --tx to confirm that it may go on the air. Standard library only."""
 import argparse, binascii, os, select, struct, sys, termios, time, tty
 

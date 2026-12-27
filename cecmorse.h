@@ -85,6 +85,7 @@ static const uint8_t cwSymbolTable[]  = {0b11010101, 0b11110011, 0b11001100, 0b1
 
 uint16_t GetCWADC(void);
 #define CW_RAMP_MS           5   // length of a keying edge
+#define CW_GAP_MS            7   // an edge, and the time it takes to switch the PA off and on: less in each gap
 
 // how a text from the serial port ended (or that it was taken)
 #define CW_SERIAL_TAKEN      0

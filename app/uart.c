@@ -25,6 +25,7 @@
 #include "app/uart.h"
 #include "ceccommon.h"
 #include "cecmorse.h"
+#include "driver/keyboard.h"
 #include "board.h"
 #include "bsp/dp32g030/dma.h"
 #include "bsp/dp32g030/gpio.h"
@@ -654,10 +655,10 @@ void UART_SendCWText(void)
 	}
 }
 
-// the stop command, or PTT
+// Any key, PTT, or the stop command. A serial cable can hold PTT up: keys work regardless.
 bool UART_IsCWStop(void)
 {
-	return !GPIO_CheckBit(&GPIOC->DATA, GPIOC_PIN_PTT) ||
+	return KEYBOARD_Poll() != KEY_INVALID || !GPIO_CheckBit(&GPIOC->DATA, GPIOC_PIN_PTT) ||
 		(UART_IsCommandAvailable() && UART_Command.Header.ID == 0x0611);
 }
 
